@@ -12465,6 +12465,28 @@ string CompilerMSL::member_attribute_qualifier(const SPIRType &type, uint32_t in
 		}
 	}
 
+	// Ray generation function inputs
+	if (execution.model == ExecutionModelRayGenerationKHR && type.storage == StorageClassInput)
+	{
+		if (is_builtin)
+		{
+			switch (builtin)
+			{
+			case BuiltInSubgroupLocalInvocationId:
+			case BuiltInSubgroupSize:
+				if (msl_options.emulate_subgroups)
+					break;
+				/* fallthrough */
+			case BuiltInLaunchIdKHR:
+			case BuiltInLaunchSizeKHR:
+				return string(" [[") + builtin_qualifier(builtin) + "]]";
+
+			default:
+				return "";
+			}
+		}
+	}
+
 	return "";
 }
 
@@ -12646,6 +12668,11 @@ string CompilerMSL::func_type_decl(SPIRType &type)
 		/* fallthrough */
 	case ExecutionModelGLCompute:
 	case ExecutionModelKernel:
+		entry_type = "kernel";
+		break;
+	case ExecutionModelRayGenerationKHR:
+		if (!msl_options.supports_msl_version(2, 3))
+			SPIRV_CROSS_THROW("Ray tracing requires Metal 2.3.");
 		entry_type = "kernel";
 		break;
 	default:
@@ -16222,6 +16249,20 @@ string CompilerMSL::builtin_qualifier(BuiltIn builtin)
 		// so we can get it from there.
 		return "render_target_array_index";
 
+	case BuiltInBaryCoordKHR:
+		if (msl_options.is_ios() && !msl_options.supports_msl_version(2, 3))
+			SPIRV_CROSS_THROW("Barycentrics are only supported in MSL 2.3 and above on iOS.");
+		else if (!msl_options.supports_msl_version(2, 2))
+			SPIRV_CROSS_THROW("Barycentrics are only supported in MSL 2.2 and above on macOS.");
+		return "barycentric_coord, center_perspective";
+
+	case BuiltInBaryCoordNoPerspKHR:
+		if (msl_options.is_ios() && !msl_options.supports_msl_version(2, 3))
+			SPIRV_CROSS_THROW("Barycentrics are only supported in MSL 2.3 and above on iOS.");
+		else if (!msl_options.supports_msl_version(2, 2))
+			SPIRV_CROSS_THROW("Barycentrics are only supported in MSL 2.2 and above on macOS.");
+		return "barycentric_coord, center_no_perspective";
+
 	// Fragment function out
 	case BuiltInFragDepth:
 		if (execution.flags.get(ExecutionModeDepthGreater))
@@ -16313,19 +16354,11 @@ string CompilerMSL::builtin_qualifier(BuiltIn builtin)
 		// Shouldn't be reached.
 		SPIRV_CROSS_THROW("Subgroup ballot masks are handled specially in MSL.");
 
-	case BuiltInBaryCoordKHR:
-		if (msl_options.is_ios() && !msl_options.supports_msl_version(2, 3))
-			SPIRV_CROSS_THROW("Barycentrics are only supported in MSL 2.3 and above on iOS.");
-		else if (!msl_options.supports_msl_version(2, 2))
-			SPIRV_CROSS_THROW("Barycentrics are only supported in MSL 2.2 and above on macOS.");
-		return "barycentric_coord, center_perspective";
-
-	case BuiltInBaryCoordNoPerspKHR:
-		if (msl_options.is_ios() && !msl_options.supports_msl_version(2, 3))
-			SPIRV_CROSS_THROW("Barycentrics are only supported in MSL 2.3 and above on iOS.");
-		else if (!msl_options.supports_msl_version(2, 2))
-			SPIRV_CROSS_THROW("Barycentrics are only supported in MSL 2.2 and above on macOS.");
-		return "barycentric_coord, center_no_perspective";
+	// Ray generation function in
+	case BuiltInLaunchIdKHR:
+		return "thread_position_in_grid";
+	case BuiltInLaunchSizeKHR:
+		return "threads_per_grid";
 
 	default:
 		return "unsupported-built-in";
@@ -16439,6 +16472,11 @@ string CompilerMSL::builtin_type_decl(BuiltIn builtin, uint32_t id)
 	case BuiltInSubgroupLeMask:
 	case BuiltInSubgroupLtMask:
 		return "uint4";
+
+	// Ray generation function in
+	case BuiltInLaunchIdKHR:
+	case BuiltInLaunchSizeKHR:
+		return "uint3";
 
 	case BuiltInDeviceIndex:
 		return "int";
@@ -17384,6 +17422,8 @@ void CompilerMSL::cast_from_variable_load(uint32_t source_id, std::string &expr,
 	case BuiltInBaseInstance:
 	case BuiltInBaseVertex:
 	case BuiltInSampleMask:
+	case BuiltInLaunchIdKHR:
+	case BuiltInLaunchSizeKHR:
 		expected_type = SPIRType::UInt;
 		expected_width = 32;
 		break;
